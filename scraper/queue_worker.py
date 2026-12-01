@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from db import sb_get, sb_patch, upsert_anime, upsert_episode, sb_post
+from security import is_safe_scrape_url
 
 # Date to use for manual scrapes (Old date so it stays in Genre menu, not Home/Terbaru)
 OLD_DATE = "2022-01-01T00:00:00+00:00"
@@ -25,8 +26,17 @@ def process_queue():
     url = task['url']
     title_req = task['title']
 
-    print(f"🚀 Processing: {title_req} ({url})")
-    
+    if not is_safe_scrape_url(url):
+        sb_patch("scraper_queue", {
+            "status": "failed",
+            "error_message": "URL scrape tidak diizinkan",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }, f"id=eq.{task_id}")
+        print(f"Rejected unsafe scrape URL for task {task_id}")
+        return
+
+    print(f"Processing: {title_req} ({url})")
+
     # 2. Mark as processing
     sb_patch("scraper_queue", {"status": "processing", "updated_at": datetime.now(timezone.utc).isoformat()}, f"id=eq.{task_id}")
 

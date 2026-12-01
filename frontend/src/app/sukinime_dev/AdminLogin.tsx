@@ -1,5 +1,6 @@
 "use client";
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
 export default function AdminLogin() {
@@ -8,6 +9,7 @@ export default function AdminLogin() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const supabase = createClient();
+    const router = useRouter();
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -22,7 +24,10 @@ export default function AdminLogin() {
         if (error) {
             setError(error.message);
             setLoading(false);
+            return;
         }
+
+        router.refresh();
     };
 
     return (

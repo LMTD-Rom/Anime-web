@@ -4,28 +4,54 @@ from bs4 import BeautifulSoup
 import re
 import time
 import threading
+import sys
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from security import is_safe_scrape_url, next_scrape_url
 
 BASE_URL = "https://anoboy7.com"
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+def _safe_request(get_fn, url, headers, timeout):
+    current = url
+    for _ in range(4):
+        r = get_fn(current, headers=headers, timeout=timeout, allow_redirects=False)
+        if r.status_code in REDIRECT_STATUSES:
+            nxt = next_scrape_url(current, r.headers.get("Location", ""), require_same_host=True)
+            if not nxt:
+                return None
+            current = nxt
+            continue
+        return r
+    return None
+
 
 def _fetch(url, result_box, timeout=15):
     """Fetch URL in a thread — result_box[0] will hold the response or None."""
     try:
+        if not is_safe_scrape_url(url):
+            result_box[0] = None
+            return
         s = cloudscraper.create_scraper()
-        r = s.get(url, timeout=timeout)
-        result_box[0] = r if r.status_code == 200 else None
-    except Exception as e:
+        r = _safe_request(s.get, url, None, timeout)
+        result_box[0] = r if r is not None and r.status_code == 200 else None
+    except Exception:
         result_box[0] = None
 
 def get_soup(url, retries=2, timeout=12):
     """Fetch with standard requests."""
+    if not is_safe_scrape_url(url):
+        return None
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
     }
     for attempt in range(retries):
         try:
-            r = requests.get(url, headers=headers, timeout=timeout)
-            if r.status_code == 200:
+            r = _safe_request(requests.get, url, headers, timeout)
+            if r is not None and r.status_code == 200:
                 return BeautifulSoup(r.text, 'html.parser')
         except Exception:
             pass

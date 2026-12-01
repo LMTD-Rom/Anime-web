@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scrapers.anoboy import scrape_anime_detail, scrape_episode_sources, get_soup, BASE_URL
 from db import upsert_anime, upsert_episode, sb_post, sb_get, sb_patch
+from security import is_safe_scrape_url
 
 # Tanggal lama biar tidak muncul di Home/Terbaru (set ke masa lalu)
 OLD_DATE = "2022-01-01T00:00:00+00:00"
@@ -50,6 +51,11 @@ def scrape_and_save(task):
     if not url:
         print(f"  [!] URL kosong untuk task '{name}'")
         update_task_status(task_id, "failed", "URL kosong")
+        return False
+
+    if not is_safe_scrape_url(url):
+        print(f"  [!] URL tidak diizinkan untuk task '{name}': {url}")
+        update_task_status(task_id, "failed", "URL scrape tidak diizinkan")
         return False
 
     # Mark as processing

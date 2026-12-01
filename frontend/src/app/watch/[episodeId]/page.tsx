@@ -1,7 +1,9 @@
 "use client";
 
 import { use, useEffect, useState, useCallback, useRef } from "react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { isSafeEmbedUrl } from "@/lib/security";
 import SaweriaSupport from "../../components/SaweriaSupport";
 
 interface VideoSource {
@@ -45,6 +47,7 @@ export default function WatchPage({ params }: { params: Promise<{ episodeId: str
     const iframeRef = useRef<HTMLIFrameElement>(null);
 
     const activeSource = sources[activeIdx] ?? null;
+    const activeVideoUrl = isSafeEmbedUrl(activeSource?.video_url) ? activeSource!.video_url : null;
 
     const switchNext = useCallback(() => {
         setActiveIdx(prev => {
@@ -161,7 +164,7 @@ export default function WatchPage({ params }: { params: Promise<{ episodeId: str
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
             {/* Breadcrumb */}
             <nav style={{ marginBottom: "1rem", fontSize: "0.8rem", color: "#555" }}>
-                <a href="/" style={{ color: "var(--accent)", textDecoration: "none" }}>Home</a>
+                <Link href="/" style={{ color: "var(--accent)", textDecoration: "none" }}>Home</Link>
                 <span style={{ margin: "0 0.5rem" }}>/</span>
                 {anime && (
                     <>
@@ -185,11 +188,11 @@ export default function WatchPage({ params }: { params: Promise<{ episodeId: str
                 borderRadius: "4px", overflow: "hidden",
                 marginBottom: "1.5rem", position: "relative",
             }}>
-                {activeSource && !iframeError ? (
+                {activeSource && activeVideoUrl && !iframeError ? (
                     <iframe
                         ref={iframeRef}
                         key={activeSource.id}
-                        src={activeSource.video_url}
+                        src={activeVideoUrl}
                         title={`${anime?.title} Episode ${episode.episode_no}`}
                         style={{ width: "100%", height: "100%", border: "none" }}
                         allowFullScreen

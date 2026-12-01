@@ -5,7 +5,14 @@ import cloudscraper
 from bs4 import BeautifulSoup
 import re
 import time
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from security import is_safe_scrape_url, next_scrape_url
+
 BASE = "https://samehadaku.li"
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 DAYS_MAP = {
     'monday': 'Senin', 'tuesday': 'Selasa', 'wednesday': 'Rabu',
     'thursday': 'Kamis', 'friday': 'Jumat', 'saturday': 'Sabtu',
@@ -22,14 +29,30 @@ _scraper = cloudscraper.create_scraper()
 
 def get_soup(url, timeout=12, retries=2):
     """Fetch URL and return BeautifulSoup. Returns None on failure/timeout."""
+    if not is_safe_scrape_url(url):
+        return None
+
     for attempt in range(retries):
+        current = url
+        hops = 0
         try:
-            r = _scraper.get(url, timeout=timeout)
+            while True:
+                r = _scraper.get(current, timeout=timeout, allow_redirects=False)
+                if r.status_code in REDIRECT_STATUSES:
+                    hops += 1
+                    nxt = next_scrape_url(
+                        current, r.headers.get("Location", ""), require_same_host=True
+                    )
+                    if not nxt or hops >= 4:
+                        return None
+                    current = nxt
+                    continue
+                break
             if r.status_code == 200:
                 return BeautifulSoup(r.text, 'html.parser')
-            print(f"  [HTTP {r.status_code}] {url[:60]}")
+            print(f"  [HTTP {r.status_code}] {current[:60]}")
         except Exception as e:
-            print(f"  [timeout/error attempt {attempt+1}] {url[:60]}: {e}")
+            print(f"  [timeout/error attempt {attempt+1}] {current[:60]}: {e}")
             if attempt < retries - 1:
                 time.sleep(1)
     return None

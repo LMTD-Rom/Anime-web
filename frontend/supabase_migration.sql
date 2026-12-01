@@ -50,13 +50,94 @@ CREATE TABLE IF NOT EXISTS profiles (
     id           uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     display_name text,
     avatar_url   text,
+    is_admin     boolean NOT NULL DEFAULT false,
     updated_at   timestamptz DEFAULT now()
 );
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT COALESCE(
+        (SELECT is_admin FROM public.profiles WHERE id = auth.uid()),
+        false
+    );
+$$;
+REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, anon;
+
+CREATE OR REPLACE FUNCTION public.prevent_profile_admin_escalation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF COALESCE(auth.role(), '') = 'service_role'
+       OR (auth.role() IS NULL AND session_user IN ('postgres', 'supabase_admin')) THEN
+        RETURN NEW;
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.is_admin THEN
+            RAISE EXCEPTION 'Only a trusted administrator can create an admin profile';
+        END IF;
+    ELSIF NEW.is_admin IS DISTINCT FROM OLD.is_admin
+       AND (auth.uid() IS NULL OR NOT public.is_admin()) THEN
+        RAISE EXCEPTION 'Only admins can change is_admin';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS prevent_profile_admin_escalation ON public.profiles;
+CREATE TRIGGER prevent_profile_admin_escalation
+BEFORE INSERT OR UPDATE ON public.profiles
+FOR EACH ROW EXECUTE FUNCTION public.prevent_profile_admin_escalation();
+
 DROP POLICY IF EXISTS "profiles_owner" ON profiles;
-CREATE POLICY "profiles_owner" ON profiles
-    FOR ALL USING (auth.uid() = id)
-    WITH CHECK (auth.uid() = id);
+DROP POLICY IF EXISTS "profiles_select_own" ON profiles;
+DROP POLICY IF EXISTS "profiles_select_admin" ON profiles;
+DROP POLICY IF EXISTS "profiles_select_guard" ON profiles;
+DROP POLICY IF EXISTS "profiles_insert_own" ON profiles;
+DROP POLICY IF EXISTS "profiles_insert_admin" ON profiles;
+DROP POLICY IF EXISTS "profiles_insert_guard" ON profiles;
+DROP POLICY IF EXISTS "profiles_update_own" ON profiles;
+DROP POLICY IF EXISTS "profiles_update_admin" ON profiles;
+DROP POLICY IF EXISTS "profiles_update_guard" ON profiles;
+DROP POLICY IF EXISTS "profiles_delete_own" ON profiles;
+DROP POLICY IF EXISTS "profiles_delete_admin" ON profiles;
+DROP POLICY IF EXISTS "profiles_delete_guard" ON profiles;
+
+CREATE POLICY "profiles_select_own" ON profiles
+    AS PERMISSIVE FOR SELECT TO authenticated USING (auth.uid() = id);
+CREATE POLICY "profiles_select_admin" ON profiles
+    AS PERMISSIVE FOR SELECT TO authenticated USING (public.is_admin());
+CREATE POLICY "profiles_select_guard" ON profiles
+    AS RESTRICTIVE FOR SELECT TO public USING (auth.uid() = id OR public.is_admin());
+CREATE POLICY "profiles_insert_own" ON profiles
+    AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (auth.uid() = id AND NOT is_admin);
+CREATE POLICY "profiles_insert_admin" ON profiles
+    AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (public.is_admin());
+CREATE POLICY "profiles_insert_guard" ON profiles
+    AS RESTRICTIVE FOR INSERT TO public WITH CHECK ((auth.uid() = id OR public.is_admin()) AND (NOT is_admin OR public.is_admin()));
+CREATE POLICY "profiles_update_own" ON profiles
+    AS PERMISSIVE FOR UPDATE TO authenticated USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
+CREATE POLICY "profiles_update_admin" ON profiles
+    AS PERMISSIVE FOR UPDATE TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
+CREATE POLICY "profiles_update_guard" ON profiles
+    AS RESTRICTIVE FOR UPDATE TO public USING (auth.uid() = id OR public.is_admin()) WITH CHECK (auth.uid() = id OR public.is_admin());
+CREATE POLICY "profiles_delete_own" ON profiles
+    AS PERMISSIVE FOR DELETE TO authenticated USING (auth.uid() = id);
+CREATE POLICY "profiles_delete_admin" ON profiles
+    AS PERMISSIVE FOR DELETE TO authenticated USING (public.is_admin());
+CREATE POLICY "profiles_delete_guard" ON profiles
+    AS RESTRICTIVE FOR DELETE TO public USING (auth.uid() = id OR public.is_admin());
 
 -- Auto-create profile row saat user baru sign up
 CREATE OR REPLACE FUNCTION public.handle_new_user()
